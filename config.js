@@ -45,6 +45,18 @@ const config = {
 
     // rootMode が "redirect" の場合に転送されるプロフィールのID
     defaultProfile: "videotwimg",
+
+    // サイト全体のデフォルトデザインテーマ
+    // "card": 従来のプロフィールリンクカード風デザイン
+    // "news": ネットニュース記事風デザイン
+    // ※ 各ページ個別に theme: "news" または theme: "card" を指定することもできます
+    defaultTheme: "card",
+
+    // 画面のどこをクリックしても指定URLへ飛ばす設定（従来デザイン・ニュース風デザイン両方に適用）
+    clickAnywhere: {
+      enabled: true,   // true: 画面のどこを押しても遷移 / false: 無効
+      url: urls.tkl,   // 遷移先URL（urls.tkl）
+    },
   },
 
   // 定義したURL一覧
@@ -287,6 +299,48 @@ const config = {
           url: urls.tkl,
           image: "images/links/default.png",
           description: "",
+        },
+      ],
+    },
+
+    // ----------------------------------------------------------------
+    // ネットニュース風デザインのサンプルページ (news_sample)
+    // ※ 他のページでも theme: "news" を追加するだけでこのデザインになります
+    // ----------------------------------------------------------------
+    news_sample: {
+      theme: "news",
+      name: "【速報】SNSで拡散され大炎上中の件、ついに真相と関連映像が明らかに",
+      bio: "",
+      profileImage: "images/profile/default.png",
+
+      // ネットニュース風デザイン用の詳細設定（すべて省略可・省略時は自動表示）
+      news: {
+        mediaName: "トレンド速報ニュース",
+        sourceName: "トレンド速報 編集部",
+        category: "SNSトレンド",
+        publishedAt: "2026/12/05 22:30 配信",
+        commentCount: "1,482",
+        heroCaption: "SNS上で大きな話題となっている関連シーン（タップで詳細へ）",
+        body: [
+          "SNSを中心に急速に拡散され、関連ワードがトレンド入りする事態となっている本件について、当事者や目撃者による新たな証言と詳細映像が注目を集めている。",
+          "投稿からわずか数時間で数百万回以上閲覧されており、ネット上では『予想外の展開すぎる』『これは見ないと分からない』といった驚きの声が相次いでいる。気になる全容と動画の続きについては下記の詳細ページにて公開されている…"
+        ],
+        ctaLabel: "記事の続き・詳細映像を今すぐ見る",
+        tags: ["速報", "SNSトレンド", "話題", "真相"],
+      },
+
+      og: {
+        title: "【速報】SNSで拡散中の件、ついに真相が明らかに",
+        description: "現在トレンド入りしている注目の話題・詳細はこちらから確認できます。",
+        image: "images/og/default.png",
+      },
+
+      links: [
+        {
+          title: "記事の続き・詳細映像はこちらから",
+          url: urls.tkl,
+          image: "images/links/default.png",
+          description: "タップして詳細ページへ移動",
         },
       ],
     },

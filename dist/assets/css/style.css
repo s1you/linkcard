@@ -100,6 +100,11 @@ body {
   position: relative;
 }
 
+body.is-click-anywhere,
+body.is-click-anywhere * {
+  cursor: pointer;
+}
+
 /* フォーカスリングのアクセシビリティ */
 a:focus-visible,
 button:focus-visible {

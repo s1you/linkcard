@@ -2,19 +2,58 @@
  * Linkbio - Client-side Script
  * 
  * 主な機能:
- * 1. リンククリックイベントの計測 (GoatCounter等と連携)
- * 2. 画像読み込みエラー時の自動フォールバック処理
- * 3. 外部リンク安全対策の確認
+ * 1. 全画面クリック遷移 (body[data-click-anywhere-url] が指定されている場合)
+ * 2. リンククリックイベントの計測 (GoatCounter等と連携)
+ * 3. 画像読み込みエラー時の自動フォールバック処理
  */
 
 (function () {
   'use strict';
 
-  // ページ初期化
-  document.addEventListener('DOMContentLoaded', function () {
+  function init() {
+    initClickAnywhere();
     initLinkTracking();
     initImageFallbacks();
-  });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+
+  /**
+   * 画面のどこをクリックしても指定URLへ遷移させる処理
+   */
+  function initClickAnywhere() {
+    if (!document.body) return;
+    var targetUrl = document.body.getAttribute('data-click-anywhere-url');
+    if (!targetUrl || targetUrl === '#') return;
+
+    document.body.classList.add('is-click-anywhere');
+    var profileId = document.body.getAttribute('data-profile-id') || 'unknown';
+    var isNavigating = false;
+
+    document.addEventListener(
+      'click',
+      function (e) {
+        // 右クリック・中クリック等は除外
+        if (typeof e.button === 'number' && e.button !== 0) return;
+        if (isNavigating) {
+          e.preventDefault();
+          return;
+        }
+
+        e.preventDefault();
+        e.stopPropagation();
+        isNavigating = true;
+
+        trackClickEvent(profileId, 'click-anywhere', targetUrl, 0);
+        window.location.href = targetUrl;
+      },
+      true
+    );
+  }
 
   /**
    * リンククリック計測
@@ -79,7 +118,7 @@
    * 画像読み込み失敗時のフォールバック処理
    */
   function initImageFallbacks() {
-    var images = document.querySelectorAll('.link-image, .profile-avatar');
+    var images = document.querySelectorAll('.link-image, .profile-avatar, .news-hero-image');
     images.forEach(function (img) {
       if (img.complete && img.naturalWidth === 0) {
         handleImageError(img);
@@ -92,7 +131,7 @@
   }
 
   function handleImageError(img) {
-    var wrapper = img.closest('.link-image-wrapper') || img.parentElement;
+    var wrapper = img.closest('.link-image-wrapper, .news-hero-image-wrap') || img.parentElement;
     if (wrapper) {
       wrapper.classList.add('is-fallback');
     }
