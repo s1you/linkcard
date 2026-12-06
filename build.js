@@ -129,11 +129,11 @@ function formatNewsDate(date) {
 }
 
 /**
- * 描画前テーマ決定スクリプトを生成（URLパラメータ ?t=news / ?t=card / ?t=random & ランダムA/Bテスト対応）
+ * 描画前テーマ決定スクリプトを生成（URLパラメータ ?t=news / ?t=card / ?t=random & ハッシュ #news 等対応）
  */
 function createThemeInitScript(defaultPageTheme) {
   const safeDefault = VALID_THEMES.has(defaultPageTheme) ? defaultPageTheme : 'card';
-  return `<script>(function(){var d=${JSON.stringify(safeDefault)},q="";try{var p=new URLSearchParams(location.search);q=(p.get("t")||p.get("theme")||"").toLowerCase();}catch(e){}var m=(q==="news"||q==="card"||q==="random")?q:d;var t=(m==="random")?(Math.random()<0.5?"news":"card"):m;document.documentElement.setAttribute("data-active-theme",t);})();</script>`;
+  return `<script>(function(){var d=${JSON.stringify(safeDefault)},q="";try{var s=location.search||"";if(typeof URLSearchParams==="function"){var p=new URLSearchParams(s);q=(p.get("t")||p.get("theme")||"").toLowerCase();}if(!q){var m1=s.match(/[?&](?:t|theme)=([^&#]+)/i);if(m1)q=decodeURIComponent(m1[1]).toLowerCase();}if(!q&&location.hash){var h=location.hash.replace(/^#/,"").toLowerCase();var m2=h.match(/^(?:(?:t|theme)=)?(news|card|random)$/);if(m2)q=m2[1];}}catch(e){}var mode=(q==="news"||q==="card"||q==="random")?q:d;var t=(mode==="random")?(Math.random()<0.5?"news":"card"):mode;document.documentElement.setAttribute("data-active-theme",t);})();</script>`;
 }
 
 /**
@@ -583,12 +583,13 @@ function build() {
   let profilesListHtml = '';
 
   if (rootMode === 'redirect' && profileKeys.includes(defaultProfile)) {
-    // リダイレクトモード
-    redirectMetaTag = `<meta http-equiv="refresh" content="0; url=./${defaultProfile}/">`;
+    // リダイレクトモード（?t=news などのクエリパラメータとハッシュを維持して転送）
+    const safeTarget = `./${defaultProfile}/`;
+    redirectMetaTag = `<script>(function(){location.replace(${JSON.stringify(safeTarget)}+(location.search||"")+(location.hash||""));})();</script>\n  <noscript><meta http-equiv="refresh" content="0; url=${safeTarget}"></noscript>`;
     profilesListHtml = `
       <div style="text-align: center; padding: 3rem 1rem;">
         <p style="margin-bottom: 1rem; color: var(--text-secondary);">プロフィールページへ移動中...</p>
-        <a href="./${defaultProfile}/" class="error-button">${escapeHtml(config.pages[defaultProfile].name || defaultProfile)} へ移動</a>
+        <a href="${safeTarget}" class="error-button">${escapeHtml(config.pages[defaultProfile].name || defaultProfile)} へ移動</a>
       </div>
     `;
   } else {
