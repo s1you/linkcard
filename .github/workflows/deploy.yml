@@ -19,12 +19,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  # 1. ビルド＆アーティファクト作成ジョブ
+  build:
     runs-on: ubuntu-latest
-
     steps:
       - name: リポジトリをチェックアウト
         uses: actions/checkout@v4
@@ -38,13 +35,21 @@ jobs:
         run: node build.js
 
       - name: GitHub Pages の設定
-        uses: actions/configure-pages@v4
+        uses: actions/configure-pages@v5
 
       - name: ビルド成果物 (dist/) のアップロード
         uses: actions/upload-pages-artifact@v3
         with:
           path: './dist'
 
+  # 2. デプロイジョブ（失敗時はこのジョブだけ再実行可能）
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
       - name: GitHub Pages へデプロイ
         id: deployment
         uses: actions/deploy-pages@v4
