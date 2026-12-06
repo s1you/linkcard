@@ -85,7 +85,8 @@ html {
   scroll-behavior: smooth;
 }
 
-body {
+html[data-active-theme="card"] body,
+body.theme-portal {
   min-height: 100vh;
   background-color: var(--bg-page);
   color: var(--text-primary);
@@ -103,6 +104,19 @@ body {
 body.is-click-anywhere,
 body.is-click-anywhere * {
   cursor: pointer;
+}
+
+/* デュアルテーマ切り替え用表示制御（描画前チラつき防止） */
+.theme-view {
+  width: 100%;
+}
+
+html[data-active-theme="card"] .theme-view-news {
+  display: none !important;
+}
+
+html[data-active-theme="news"] .theme-view-card {
+  display: none !important;
 }
 
 /* フォーカスリングのアクセシビリティ */

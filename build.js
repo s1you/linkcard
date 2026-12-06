@@ -3,6 +3,12 @@
  * 
  * 外部依存関係ゼロ（Node.js標準のfsとpathのみ）で動作します。
  * GitHub Actions および ローカル環境の両方で高速かつ安全に静的HTMLを生成します。
+ * 
+ * 主な機能:
+ * - CSS / JS のインライン埋め込み＋画像プリロードによる超高速表示
+ * - デュアルデザイン（card / news）の URL パラメータ (?t=news / ?t=card / ?t=random) 切替＆A/Bテスト
+ * - ビルド時の画像リンク切れ・設定不備の自動チェック
+ * - 公開URL一覧の出力（SNS投稿コピペ用）
  */
 
 const fs = require('fs');
@@ -16,6 +22,11 @@ const TEMPLATE_PROFILE_PATH = path.join(ROOT_DIR, 'template.html');
 const TEMPLATE_NEWS_PATH = path.join(ROOT_DIR, 'template-news.html');
 const TEMPLATE_INDEX_PATH = path.join(ROOT_DIR, 'template-index.html');
 const TEMPLATE_404_PATH = path.join(ROOT_DIR, '404.html');
+const STYLE_CARD_PATH = path.join(ROOT_DIR, 'assets', 'css', 'style.css');
+const STYLE_NEWS_PATH = path.join(ROOT_DIR, 'assets', 'css', 'news.css');
+const SCRIPT_MAIN_PATH = path.join(ROOT_DIR, 'assets', 'js', 'main.js');
+
+const VALID_THEMES = new Set(['card', 'news', 'random']);
 
 /**
  * HTML特殊文字のエスケープ（XSS対策）
@@ -49,14 +60,60 @@ function sanitizeUrl(rawUrl) {
 }
 
 /**
+ * 外部URLかどうか判定
+ */
+function isExternalUrl(str) {
+  return typeof str === 'string' && /^https?:\/\//i.test(str.trim());
+}
+
+/**
  * 画像などの相対パスを解決するヘルパー
  */
 function resolveAssetPath(src, relativeRoot) {
   if (!src || typeof src !== 'string') return '';
-  if (src.startsWith('http://') || src.startsWith('https://')) {
-    return src;
+  const trimmed = src.trim();
+  if (isExternalUrl(trimmed)) {
+    return trimmed;
   }
-  return relativeRoot + src.replace(/^\/+/, '');
+  return relativeRoot + trimmed.replace(/^\/+/, '');
+}
+
+/**
+ * ローカルアセット（画像など）の存在をチェックするヘルパー
+ */
+function checkLocalAssetExists(assetPath, label, warnings) {
+  if (!assetPath || typeof assetPath !== 'string') return;
+  const trimmed = assetPath.trim();
+  if (!trimmed || isExternalUrl(trimmed)) return;
+  const cleaned = trimmed.replace(/^\.?\//, '').split(/[?#]/)[0];
+  if (!cleaned) return;
+  const fullPath = path.join(ROOT_DIR, cleaned);
+  if (!fs.existsSync(fullPath)) {
+    warnings.push(`[画像なし] ${label}: "${assetPath}" が見つかりません`);
+  }
+}
+
+/**
+ * インライン埋め込み用の軽量CSSミニファイ（安全重視）
+ */
+function minifyCss(css) {
+  if (!css || typeof css !== 'string') return '';
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '') // コメント除去
+    .replace(/\r?\n/g, ' ')           // 改行をスペース化
+    .replace(/\s{2,}/g, ' ')          // 連続空白を1つに
+    .replace(/\s*([{}:;,>])\s*/g, '$1')
+    .replace(/;}/g, '}')
+    .replace(/<\/style/gi, '<\\/style')
+    .trim();
+}
+
+/**
+ * インライン埋め込み用の安全JS整形
+ */
+function prepareInlineJs(js) {
+  if (!js || typeof js !== 'string') return '';
+  return js.replace(/<\/script/gi, '<\\/script').trim();
 }
 
 /**
@@ -69,6 +126,14 @@ function formatNewsDate(date) {
   const hh = String(date.getHours()).padStart(2, '0');
   const mi = String(date.getMinutes()).padStart(2, '0');
   return `${yyyy}/${mm}/${dd} ${hh}:${mi} 配信`;
+}
+
+/**
+ * 描画前テーマ決定スクリプトを生成（URLパラメータ ?t=news / ?t=card / ?t=random & ランダムA/Bテスト対応）
+ */
+function createThemeInitScript(defaultPageTheme) {
+  const safeDefault = VALID_THEMES.has(defaultPageTheme) ? defaultPageTheme : 'card';
+  return `<script>(function(){var d=${JSON.stringify(safeDefault)},q="";try{var p=new URLSearchParams(location.search);q=(p.get("t")||p.get("theme")||"").toLowerCase();}catch(e){}var m=(q==="news"||q==="card"||q==="random")?q:d;var t=(m==="random")?(Math.random()<0.5?"news":"card"):m;document.documentElement.setAttribute("data-active-theme",t);})();</script>`;
 }
 
 /**
@@ -97,6 +162,9 @@ function copyDirSync(src, dest) {
 function build() {
   const startTime = Date.now();
   const buildDate = new Date();
+  const warnings = [];
+  const publishedPages = [];
+
   console.log('----------------------------------------------------');
   console.log('🚀 Linkbio: 静的サイト生成を開始します...');
   console.log('----------------------------------------------------');
@@ -116,11 +184,19 @@ function build() {
     process.exit(1);
   }
 
-  // 2. テンプレートファイルの読み込み
+  // 2. テンプレート・CSS・JSの読み込み（インライン化用）
   const templateProfile = fs.readFileSync(TEMPLATE_PROFILE_PATH, 'utf-8');
   const templateNews = fs.existsSync(TEMPLATE_NEWS_PATH) ? fs.readFileSync(TEMPLATE_NEWS_PATH, 'utf-8') : '';
   const templateIndex = fs.readFileSync(TEMPLATE_INDEX_PATH, 'utf-8');
   const template404 = fs.existsSync(TEMPLATE_404_PATH) ? fs.readFileSync(TEMPLATE_404_PATH, 'utf-8') : '';
+
+  const rawCardCss = fs.existsSync(STYLE_CARD_PATH) ? fs.readFileSync(STYLE_CARD_PATH, 'utf-8') : '';
+  const rawNewsCss = fs.existsSync(STYLE_NEWS_PATH) ? fs.readFileSync(STYLE_NEWS_PATH, 'utf-8') : '';
+  const rawMainJs = fs.existsSync(SCRIPT_MAIN_PATH) ? fs.readFileSync(SCRIPT_MAIN_PATH, 'utf-8') : '';
+
+  const minifiedCardCss = minifyCss(rawCardCss);
+  const minifiedDualCss = minifyCss(`${rawCardCss}\n${rawNewsCss}`);
+  const inlineMainJs = prepareInlineJs(rawMainJs);
 
   // 3. dist ディレクトリの初期化
   if (fs.existsSync(DIST_DIR)) {
@@ -128,7 +204,7 @@ function build() {
   }
   fs.mkdirSync(DIST_DIR, { recursive: true });
 
-  // 4. 静的アセットのコピー (assets, images)
+  // 4. 静的アセットのコピー (assets, images) ※404.html互換や画像配信のため維持
   const assetsSrc = path.join(ROOT_DIR, 'assets');
   const imagesSrc = path.join(ROOT_DIR, 'images');
   if (fs.existsSync(assetsSrc)) {
@@ -141,16 +217,30 @@ function build() {
   // 5. GitHub Pages用 .nojekyll の作成（Jekyllによるファイル除外を防止）
   fs.writeFileSync(path.join(DIST_DIR, '.nojekyll'), '', 'utf-8');
 
-  // サイト基本情報の整理
+  // サイト基本情報の整理 & チェック
   const siteUrl = (config.site && config.site.url) ? config.site.url.replace(/\/+$/, '') : '';
+  if (!siteUrl) {
+    warnings.push('[サイト設定] site.url が空です。SNSでOGP画像を表示するには公開URLを設定してください。');
+  }
+  if (config.site && config.site.defaultOgImage) {
+    checkLocalAssetExists(config.site.defaultOgImage, 'site.defaultOgImage', warnings);
+  }
+
   const siteTitle = escapeHtml((config.site && config.site.defaultTitle) || 'Linkbio');
   const siteDescription = escapeHtml((config.site && config.site.defaultDescription) || 'プロフィールリンク集');
-  const defaultTheme = ((config.site && config.site.defaultTheme) || 'card').toLowerCase();
+  const rawDefaultTheme = ((config.site && config.site.defaultTheme) || 'card').toLowerCase();
+  if (!VALID_THEMES.has(rawDefaultTheme)) {
+    warnings.push(`[サイト設定] site.defaultTheme "${rawDefaultTheme}" は無効です ("card" / "news" / "random" を指定してください)。`);
+  }
+  const defaultTheme = VALID_THEMES.has(rawDefaultTheme) ? rawDefaultTheme : 'card';
 
   // 全画面クリック遷移設定の取得
   const globalClickAnywhere = (config.site && config.site.clickAnywhere) || {};
   const defaultClickAnywhereUrl = globalClickAnywhere.url || (config.urls && config.urls.tkl) || '';
   const isGlobalClickAnywhereEnabled = globalClickAnywhere.enabled !== false && !!defaultClickAnywhereUrl;
+  if (globalClickAnywhere.enabled !== false && (!defaultClickAnywhereUrl || sanitizeUrl(defaultClickAnywhereUrl) === '#')) {
+    warnings.push('[クリック遷移] site.clickAnywhere.url または urls.tkl が未設定・無効です。');
+  }
 
   /**
    * ページごとの全画面クリック遷移先URLを解決
@@ -186,7 +276,7 @@ function build() {
   for (const pageKey of profileKeys) {
     // スラッグ名の検証（安全なディレクトリ名かチェック）
     if (!/^[a-zA-Z0-9_\-]+$/.test(pageKey)) {
-      console.warn(`⚠️ 警告: プロフィールID "${pageKey}" に無効な文字が含まれています。英数字・ハイフン・アンダースコアを使用してください。`);
+      warnings.push(`[ページID] "${pageKey}" に無効な文字が含まれています（英数字・ハイフン・アンダースコアのみ使用可）。スキップしました。`);
       continue;
     }
 
@@ -194,11 +284,34 @@ function build() {
     const pageDir = path.join(DIST_DIR, pageKey);
     fs.mkdirSync(pageDir, { recursive: true });
 
+    // 自動設定チェック
+    if (!page.name || !String(page.name).trim()) {
+      warnings.push(`[設定不備] pages.${pageKey}.name が空です。`);
+    }
+    if (page.profileImage) {
+      checkLocalAssetExists(page.profileImage, `pages.${pageKey}.profileImage`, warnings);
+    }
+    if (page.og && page.og.image) {
+      checkLocalAssetExists(page.og.image, `pages.${pageKey}.og.image`, warnings);
+    }
+    if (page.background && page.background.type === 'image' && page.background.value) {
+      checkLocalAssetExists(page.background.value, `pages.${pageKey}.background.value`, warnings);
+    }
+    if (page.news && page.news.heroImage) {
+      checkLocalAssetExists(page.news.heroImage, `pages.${pageKey}.news.heroImage`, warnings);
+    }
+
+    const rawPageTheme = ((page.theme || defaultTheme) || 'card').toLowerCase();
+    if (!VALID_THEMES.has(rawPageTheme)) {
+      warnings.push(`[テーマ設定] pages.${pageKey}.theme "${rawPageTheme}" は無効です ("card" / "news" / "random")。card を使用します。`);
+    }
+    const pageTheme = VALID_THEMES.has(rawPageTheme) ? rawPageTheme : 'card';
+    const initialTheme = pageTheme === 'news' ? 'news' : 'card';
+
     const relativeRoot = '../'; // /pageKey/ からの相対ルートパス
     const name = escapeHtml(page.name || pageKey);
     const bioText = page.bio ? escapeHtml(page.bio) : '';
     const bioHtml = bioText ? `<p class="profile-bio">${bioText}</p>` : '';
-    const pageTheme = ((page.theme || defaultTheme) || 'card').toLowerCase();
 
     // 全画面クリック遷移属性
     const clickAnywhereUrl = resolveClickAnywhereUrl(page);
@@ -207,231 +320,69 @@ function build() {
       : '';
 
     // プロフィール画像の解決
-    const profileImageSrc = resolveAssetPath(page.profileImage || 'images/profile/default.png', relativeRoot);
+    const profileImageRaw = page.profileImage || 'images/profile/default.png';
+    const profileImageSrc = resolveAssetPath(profileImageRaw, relativeRoot);
 
     // OGP 画像の完全URL生成（SNSクローラー用）
     let ogImageUrl = (page.og && page.og.image) || (config.site && config.site.defaultOgImage) || page.profileImage || '';
-    if (ogImageUrl && !ogImageUrl.startsWith('http://') && !ogImageUrl.startsWith('https://') && siteUrl) {
+    if (ogImageUrl && !isExternalUrl(ogImageUrl) && siteUrl) {
       ogImageUrl = siteUrl + '/' + ogImageUrl.replace(/^\/+/, '');
     }
 
     const ogTitle = escapeHtml((page.og && page.og.title) || page.name || siteTitle);
     const ogDescription = escapeHtml((page.og && page.og.description) || page.bio || siteDescription);
+    const ogType = pageTheme === 'news' ? 'article' : 'profile';
     const canonicalUrl = siteUrl ? `${siteUrl}/${pageKey}/` : `./`;
 
     const links = Array.isArray(page.links) ? page.links : [];
-    let outputHtml = '';
+    if (links.length === 0) {
+      warnings.push(`[リンク未設定] pages.${pageKey}.links が空です。`);
+    }
 
-    if (pageTheme === 'news' && templateNews) {
-      // ================================================================
-      // ネットニュース風デザイン (template-news.html)
-      // ================================================================
-      const newsOpt = page.news || {};
-      const newsMediaName = escapeHtml(newsOpt.mediaName || 'トレンド速報ニュース');
-      const newsSourceName = escapeHtml(newsOpt.sourceName || `${newsOpt.mediaName || 'トレンド速報ニュース'} 編集部`);
-      const newsCategory = escapeHtml(newsOpt.category || 'SNSトレンド');
-      const newsPublishedAt = escapeHtml(newsOpt.publishedAt || formatNewsDate(buildDate));
-      const newsCommentCount = escapeHtml(String(newsOpt.commentCount || '1,284'));
+    // ----------------------------------------------------------------
+    // A. 従来カードデザイン用 HTML & 背景CSS生成
+    // ----------------------------------------------------------------
+    let cardBgCss = '';
+    if (page.background) {
+      if (page.background.type === 'color' && page.background.value) {
+        const val = page.background.value.replace(/[;{}<>]/g, '');
+        cardBgCss = `html[data-active-theme="card"] body{background-color:${val};--bg-page:${val};}`;
+      } else if (page.background.type === 'gradient' && page.background.value) {
+        const val = page.background.value.replace(/[;{}<>]/g, '');
+        cardBgCss = `html[data-active-theme="card"] body{background:${val};--bg-page:${val};}`;
+      } else if (page.background.type === 'image' && page.background.value) {
+        const bgImg = resolveAssetPath(page.background.value, relativeRoot).replace(/['"()<>]/g, '');
+        cardBgCss = `html[data-active-theme="card"] body{background-image:url('${bgImg}');background-size:cover;background-position:center;background-attachment:fixed;}`;
+      }
+    }
 
-      const primaryLinkUrl = sanitizeUrl(
-        (links[0] && links[0].url) || clickAnywhereUrl || defaultClickAnywhereUrl || '#'
-      );
-
-      const rawHeroImg =
-        newsOpt.heroImage ||
-        (links[0] && links[0].image) ||
-        (page.og && page.og.image) ||
-        'images/links/default.png';
-      const newsHeroImageSrc = resolveAssetPath(rawHeroImg, relativeRoot);
-      const newsHeroCaption = escapeHtml(
-        newsOpt.heroCaption ||
-        (links[0] && links[0].description) ||
-        'SNSで拡散され注目を集めている関連画像（タップして詳細・続きを表示）'
-      );
-
-      // 記事本文の生成（配列 or 文字列 or bio or デフォルト速報文）
-      let paragraphs = [];
-      if (Array.isArray(newsOpt.body) && newsOpt.body.length > 0) {
-        paragraphs = newsOpt.body.filter((p) => typeof p === 'string' && p.trim());
-      } else if (typeof newsOpt.body === 'string' && newsOpt.body.trim()) {
-        paragraphs = newsOpt.body.split(/\n+/).filter((p) => p.trim());
-      } else if (page.bio && page.bio.trim()) {
-        paragraphs = page.bio.split(/\n+/).filter((p) => p.trim());
-      } else {
-        paragraphs = [
-          'SNSを中心に大きな反響を呼んでいる本件について、関連する詳細情報や映像が急速に拡散され注目を集めています。',
-          '現在も多くのユーザーから驚きの声や議論が相次いでおり、詳しい経緯や全容については下記の詳細ページにて公開されています…'
-        ];
+    let linksHtml = '';
+    links.forEach((link, idx) => {
+      const linkTitle = escapeHtml(link.title || `Link ${idx + 1}`);
+      const rawUrl = link.url || '#';
+      const safeUrl = sanitizeUrl(rawUrl);
+      if (safeUrl === '#') {
+        warnings.push(`[URL不備] pages.${pageKey}.links[${idx}].url が未設定または無効です。`);
+      }
+      if (link.image) {
+        checkLocalAssetExists(link.image, `pages.${pageKey}.links[${idx}].image`, warnings);
       }
 
-      const newsBodyHtml = paragraphs
-        .map((para, idx) => {
-          const isLast = idx === paragraphs.length - 1;
-          const cls = isLast ? ' class="news-body-fade"' : '';
-          return `<p${cls}>${escapeHtml(para)}</p>`;
-        })
-        .join('\n          ');
+      const linkImageSrc = resolveAssetPath(link.image || '', relativeRoot);
+      const descHtml = link.description
+        ? `<span class="link-button-desc">${escapeHtml(link.description)}</span>`
+        : '';
 
-      const newsCtaLabel = escapeHtml(
-        newsOpt.ctaLabel || (links[0] && links[0].title) || '記事の続きを読む・詳細を見る'
-      );
+      // 1枚目画像はファーストビュー最優先読み込み、2枚目以降は遅延読み込み
+      const imgPriorityAttrs = idx === 0
+        ? 'fetchpriority="high" decoding="async"'
+        : 'loading="lazy" decoding="async"';
 
-      // 記事内の関連リンクカード (page.links)
-      let newsLinksSectionHtml = '';
-      if (links.length > 0) {
-        const itemsHtml = links
-          .map((link, idx) => {
-            const linkTitle = escapeHtml(link.title || `関連リンク ${idx + 1}`);
-            const safeUrl = sanitizeUrl(link.url || primaryLinkUrl);
-            const thumbSrc = resolveAssetPath(link.image || rawHeroImg, relativeRoot);
-            const desc = link.description
-              ? escapeHtml(link.description)
-              : '詳細ページへ移動して内容を確認';
-            return `
-            <a href="${escapeHtml(safeUrl)}" class="news-related-card link-card" data-link-title="${linkTitle}" data-link-url="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">
-              <img src="${escapeHtml(thumbSrc)}" alt="${linkTitle}" class="news-related-thumb" loading="lazy" width="160" height="90">
-              <div class="news-related-text">
-                <span class="news-related-title">${linkTitle}</span>
-                <span class="news-related-desc">${desc}</span>
-              </div>
-            </a>`;
-          })
-          .join('\n');
-
-        newsLinksSectionHtml = `
-        <div class="news-related-links">
-          <h2 class="news-related-heading">関連リンク・詳細</h2>
-          <div class="news-related-list">
-            ${itemsHtml}
-          </div>
-        </div>`;
-      }
-
-      // 関連タグ
-      const tags = Array.isArray(newsOpt.tags) && newsOpt.tags.length > 0
-        ? newsOpt.tags
-        : ['速報', 'SNS話題', 'トレンド', '注目記事'];
-      const newsTagsHtml = tags
-        .map((tag) => `<span class="news-tag-chip">#${escapeHtml(String(tag).replace(/^#/, ''))}</span>`)
-        .join('\n          ');
-
-      // コメント風リスト
-      const defaultComments = [
-        { author: '匿名ユーザー', time: '12分前', text: 'トレンドから来たけど予想以上の展開で驚いた…続き見てくる。' },
-        { author: 'ニュース読者', time: '28分前', text: 'さっきSNSでも話題になってたやつだ。詳細まとまってて分かりやすい。' },
-        { author: '名無しさん', time: '1時間前', text: 'これは拡散されるのも納得。気になってすぐ確認してしまった。' },
-      ];
-      const comments = Array.isArray(newsOpt.comments) && newsOpt.comments.length > 0
-        ? newsOpt.comments
-        : defaultComments;
-      const newsCommentsHtml = comments
-        .map((c) => `
-          <div class="news-comment-item">
-            <div class="news-comment-meta">
-              <span class="news-comment-author">${escapeHtml(c.author || '匿名ユーザー')}</span>
-              <span>${escapeHtml(c.time || '数分前')}</span>
-            </div>
-            <p class="news-comment-body">${escapeHtml(c.text || '')}</p>
-          </div>`)
-        .join('\n');
-
-      // アクセスランキング（他ページから自動生成 or newsOpt.ranking）
-      let rankingItems = [];
-      if (Array.isArray(newsOpt.ranking) && newsOpt.ranking.length > 0) {
-        rankingItems = newsOpt.ranking;
-      } else {
-        const otherKeys = profileKeys.filter((k) => k !== pageKey).slice(0, 5);
-        rankingItems = otherKeys.map((k, idx) => ({
-          title: config.pages[k].name || k,
-          meta: `${(5 - idx) * 18 + 12}分前 ・ 話題`,
-        }));
-        if (rankingItems.length === 0) {
-          rankingItems = [
-            { title: 'SNSで急上昇中の注目トピックまとめ', meta: '15分前 ・ 速報' },
-            { title: '現在拡散されている話題の映像と反響', meta: '42分前 ・ トレンド' },
-            { title: 'ネット上で議論が白熱している最新ニュース', meta: '1時間前 ・ 話題' },
-          ];
-        }
-      }
-      const newsRankingHtml = rankingItems
-        .map((item, idx) => `
-          <li class="news-ranking-item">
-            <span class="news-rank-num">${idx + 1}</span>
-            <div class="news-rank-content">
-              <span class="news-rank-title">${escapeHtml(typeof item === 'string' ? item : (item.title || ''))}</span>
-              <span class="news-rank-meta">${escapeHtml(typeof item === 'string' ? '話題の記事' : (item.meta || '話題の記事'))}</span>
-            </div>
-          </li>`)
-        .join('\n');
-
-      outputHtml = templateNews
-        .replace(/{{pageTitle}}/g, `${name} - ${newsMediaName}`)
-        .replace(/{{pageDescription}}/g, ogDescription)
-        .replace(/{{canonicalUrl}}/g, escapeHtml(canonicalUrl))
-        .replace(/{{siteTitle}}/g, siteTitle)
-        .replace(/{{ogTitle}}/g, ogTitle)
-        .replace(/{{ogDescription}}/g, ogDescription)
-        .replace(/{{ogImage}}/g, escapeHtml(ogImageUrl))
-        .replace(/{{relativeRoot}}/g, relativeRoot)
-        .replace(/{{analyticsTag}}/g, analyticsTag)
-        .replace(/{{profileId}}/g, escapeHtml(pageKey))
-        .replace(/{{clickAnywhereAttr}}/g, clickAnywhereAttr)
-        .replace(/{{profileImageSrc}}/g, escapeHtml(profileImageSrc))
-        .replace(/{{name}}/g, name)
-        .replace(/{{primaryLinkUrl}}/g, escapeHtml(primaryLinkUrl))
-        .replace(/{{newsMediaName}}/g, newsMediaName)
-        .replace(/{{newsSourceName}}/g, newsSourceName)
-        .replace(/{{newsCategory}}/g, newsCategory)
-        .replace(/{{newsPublishedAt}}/g, newsPublishedAt)
-        .replace(/{{newsCommentCount}}/g, newsCommentCount)
-        .replace(/{{newsHeroImageSrc}}/g, escapeHtml(newsHeroImageSrc))
-        .replace(/{{newsHeroCaption}}/g, newsHeroCaption)
-        .replace(/{{newsBodyHtml}}/g, newsBodyHtml)
-        .replace(/{{newsCtaLabel}}/g, newsCtaLabel)
-        .replace(/{{newsLinksSectionHtml}}/g, newsLinksSectionHtml)
-        .replace(/{{newsTagsHtml}}/g, newsTagsHtml)
-        .replace(/{{newsCommentsHtml}}/g, newsCommentsHtml)
-        .replace(/{{newsRankingHtml}}/g, newsRankingHtml)
-        .replace(/{{autoRedirectTag}}/g, '');
-    } else {
-      // ================================================================
-      // 従来のカードデザイン (template.html)
-      // ================================================================
-      // 背景スタイルの生成
-      let bodyStyleAttribute = '';
-      if (page.background) {
-        if (page.background.type === 'color' && page.background.value) {
-          const val = escapeHtml(page.background.value);
-          bodyStyleAttribute = `style="background-color: ${val}; --bg-page: ${val};"`;
-        } else if (page.background.type === 'gradient' && page.background.value) {
-          const val = escapeHtml(page.background.value);
-          bodyStyleAttribute = `style="background: ${val}; --bg-page: ${val};"`;
-        } else if (page.background.type === 'image' && page.background.value) {
-          const bgImg = resolveAssetPath(page.background.value, relativeRoot);
-          bodyStyleAttribute = `style="background-image: url('${escapeHtml(bgImg)}'); background-size: cover; background-position: center; background-attachment: fixed;"`;
-        }
-      }
-
-      // リンクHTMLの生成
-      let linksHtml = '';
-      links.forEach((link, idx) => {
-        const linkTitle = escapeHtml(link.title || `Link ${idx + 1}`);
-        const rawUrl = link.url || '#';
-        const safeUrl = sanitizeUrl(rawUrl);
-
-        // リンクサムネイル画像（16:9比率）
-        const linkImageSrc = resolveAssetPath(link.image || '', relativeRoot);
-
-        const descHtml = link.description
-          ? `<span class="link-button-desc">${escapeHtml(link.description)}</span>`
-          : '';
-
-        linksHtml += `
+      linksHtml += `
       <article class="link-card" data-link-title="${linkTitle}" data-link-url="${escapeHtml(safeUrl)}">
-        <!-- 16:9 画像カード（クリックで移動） -->
         <a href="${escapeHtml(safeUrl)}" class="link-image-anchor" target="_blank" rel="noopener noreferrer" aria-label="${linkTitle}を開く">
           <div class="link-image-wrapper">
-            <img src="${escapeHtml(linkImageSrc)}" alt="${linkTitle}" class="link-image" loading="lazy" width="1280" height="720">
+            <img src="${escapeHtml(linkImageSrc)}" alt="${linkTitle}" class="link-image" ${imgPriorityAttrs} width="1280" height="720">
             <div class="image-fallback-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
                 <rect x="3" y="3" width="18" height="18" rx="2" stroke-width="2"/>
@@ -442,8 +393,6 @@ function build() {
             </div>
           </div>
         </a>
-
-        <!-- リンクボタン（画像の下に配置） -->
         <a href="${escapeHtml(safeUrl)}" class="link-button" target="_blank" rel="noopener noreferrer">
           <div class="link-button-content">
             <span class="link-button-title">${linkTitle}</span>
@@ -455,36 +404,180 @@ function build() {
         </a>
       </article>
       `;
-      });
+    });
 
-      // テンプレート置換
-      outputHtml = templateProfile
-        .replace(/{{pageTitle}}/g, `${name} - ${siteTitle}`)
-        .replace(/{{pageDescription}}/g, ogDescription)
-        .replace(/{{canonicalUrl}}/g, escapeHtml(canonicalUrl))
-        .replace(/{{siteTitle}}/g, siteTitle)
-        .replace(/{{ogTitle}}/g, ogTitle)
-        .replace(/{{ogDescription}}/g, ogDescription)
-        .replace(/{{ogImage}}/g, escapeHtml(ogImageUrl))
-        .replace(/{{relativeRoot}}/g, relativeRoot)
-        .replace(/{{analyticsTag}}/g, analyticsTag)
-        .replace(/{{profileId}}/g, escapeHtml(pageKey))
-        .replace(/{{clickAnywhereAttr}}/g, clickAnywhereAttr)
-        .replace(/{{bodyStyleAttribute}}/g, bodyStyleAttribute)
-        .replace(/{{profileImageSrc}}/g, escapeHtml(profileImageSrc))
-        .replace(/{{name}}/g, name)
-        .replace(/{{bioHtml}}/g, bioHtml)
-        .replace(/{{linksHtml}}/g, linksHtml)
-        .replace(/{{autoRedirectTag}}/g, '');
+    // ----------------------------------------------------------------
+    // B. ネットニュース風デザイン用 HTML 生成（全ページに内包し ?t=news で即切替可能）
+    // ----------------------------------------------------------------
+    const newsOpt = page.news || {};
+    const newsMediaName = escapeHtml(newsOpt.mediaName || 'トレンド速報ニュース');
+    const newsSourceName = escapeHtml(newsOpt.sourceName || `${newsOpt.mediaName || 'トレンド速報ニュース'} 編集部`);
+    const newsCategory = escapeHtml(newsOpt.category || 'SNSトレンド');
+    const newsPublishedAt = escapeHtml(newsOpt.publishedAt || formatNewsDate(buildDate));
+    const newsCommentCount = escapeHtml(String(newsOpt.commentCount || '1,284'));
+
+    const primaryLinkUrl = sanitizeUrl(
+      (links[0] && links[0].url) || clickAnywhereUrl || defaultClickAnywhereUrl || '#'
+    );
+
+    const rawHeroImg =
+      newsOpt.heroImage ||
+      (links[0] && links[0].image) ||
+      (page.og && page.og.image) ||
+      'images/links/default.png';
+    const newsHeroImageSrc = resolveAssetPath(rawHeroImg, relativeRoot);
+    const newsHeroCaption = escapeHtml(
+      newsOpt.heroCaption ||
+      (links[0] && links[0].description) ||
+      'SNS上で大きな話題となっている関連シーン（タップで続きへ）'
+    );
+    const newsCtaLabel = escapeHtml(newsOpt.ctaLabel || '続きを読む');
+
+    const tags = Array.isArray(newsOpt.tags) && newsOpt.tags.length > 0
+      ? newsOpt.tags
+      : ['速報', 'SNS話題', 'トレンド', '注目記事'];
+    const newsTagsHtml = tags
+      .map((tag) => `<span class="news-tag-chip">#${escapeHtml(String(tag).replace(/^#/, ''))}</span>`)
+      .join('\n');
+
+    const defaultComments = [
+      { author: '匿名ユーザー', time: '12分前', text: 'トレンドから来たけど予想以上の展開で驚いた…続き見てくる。' },
+      { author: 'ニュース読者', time: '28分前', text: 'さっきSNSでも話題になってたやつだ。詳細まとまってて分かりやすい。' },
+      { author: '名無しさん', time: '1時間前', text: 'これは拡散されるのも納得。気になってすぐ確認してしまった。' },
+    ];
+    const comments = Array.isArray(newsOpt.comments) && newsOpt.comments.length > 0
+      ? newsOpt.comments
+      : defaultComments;
+    const newsCommentsHtml = comments
+      .map((c) => `
+        <div class="news-comment-item">
+          <div class="news-comment-meta">
+            <span class="news-comment-author">${escapeHtml(c.author || '匿名ユーザー')}</span>
+            <span>${escapeHtml(c.time || '数分前')}</span>
+          </div>
+          <p class="news-comment-body">${escapeHtml(c.text || '')}</p>
+        </div>`)
+      .join('\n');
+
+    // アクセスランキング（重複除外＋不足分は汎用見出しで補完）
+    let rankingItems = [];
+    if (Array.isArray(newsOpt.ranking) && newsOpt.ranking.length > 0) {
+      rankingItems = newsOpt.ranking;
+    } else {
+      const seenTitles = new Set([page.name || pageKey]);
+      const otherKeys = profileKeys.filter((k) => k !== pageKey);
+      for (const k of otherKeys) {
+        const t = config.pages[k].name || k;
+        if (!seenTitles.has(t)) {
+          seenTitles.add(t);
+          rankingItems.push({
+            title: t,
+            meta: `${(5 - rankingItems.length) * 14 + 10}分前 ・ 話題`,
+          });
+        }
+        if (rankingItems.length >= 5) break;
+      }
+      const fallbackRanking = [
+        { title: 'SNSで急上昇中の注目トピックまとめ', meta: '15分前 ・ 速報' },
+        { title: '現在拡散されている話題の映像と反響', meta: '42分前 ・ トレンド' },
+        { title: 'ネット上で議論が白熱している最新ニュース', meta: '1時間前 ・ 話題' },
+        { title: 'トレンド入りした注目の投稿に驚きの声', meta: '2時間前 ・ エンタメ' },
+        { title: '話題の件について関係者がコメント発表', meta: '3時間前 ・ 主要' },
+      ];
+      for (const item of fallbackRanking) {
+        if (rankingItems.length >= 5) break;
+        rankingItems.push(item);
+      }
     }
+    const newsRankingHtml = rankingItems
+      .map((item, idx) => `
+        <li class="news-ranking-item">
+          <span class="news-rank-num">${idx + 1}</span>
+          <div class="news-rank-content">
+            <span class="news-rank-title">${escapeHtml(typeof item === 'string' ? item : (item.title || ''))}</span>
+            <span class="news-rank-meta">${escapeHtml(typeof item === 'string' ? '話題の記事' : (item.meta || '話題の記事'))}</span>
+          </div>
+        </li>`)
+      .join('\n');
+
+    const newsViewHtml = templateNews
+      ? templateNews
+          .replace(/{{profileImageSrc}}/g, escapeHtml(profileImageSrc))
+          .replace(/{{name}}/g, name)
+          .replace(/{{primaryLinkUrl}}/g, escapeHtml(primaryLinkUrl))
+          .replace(/{{newsMediaName}}/g, newsMediaName)
+          .replace(/{{newsSourceName}}/g, newsSourceName)
+          .replace(/{{newsCategory}}/g, newsCategory)
+          .replace(/{{newsPublishedAt}}/g, newsPublishedAt)
+          .replace(/{{newsCommentCount}}/g, newsCommentCount)
+          .replace(/{{newsHeroImageSrc}}/g, escapeHtml(newsHeroImageSrc))
+          .replace(/{{newsHeroCaption}}/g, newsHeroCaption)
+          .replace(/{{newsCtaLabel}}/g, newsCtaLabel)
+          .replace(/{{newsTagsHtml}}/g, newsTagsHtml)
+          .replace(/{{newsCommentsHtml}}/g, newsCommentsHtml)
+          .replace(/{{newsRankingHtml}}/g, newsRankingHtml)
+      : '';
+
+    // ----------------------------------------------------------------
+    // C. ファーストビュー画像のプリロードタグ生成（重複除去）
+    // ----------------------------------------------------------------
+    const preloadSet = new Set();
+    if (newsHeroImageSrc) preloadSet.add(newsHeroImageSrc);
+    if (links[0] && links[0].image) preloadSet.add(resolveAssetPath(links[0].image, relativeRoot));
+    if (profileImageSrc) preloadSet.add(profileImageSrc);
+
+    const preloadTags = Array.from(preloadSet)
+      .map((href) => `<link rel="preload" as="image" href="${escapeHtml(href)}" fetchpriority="high">`)
+      .join('\n  ');
+
+    // ページタイトル・インラインCSS・テーマ初期化スクリプト
+    const pageTitle = pageTheme === 'news' ? `${name} - ${newsMediaName}` : `${name} - ${siteTitle}`;
+    const pageInlineCss = cardBgCss ? `${minifiedDualCss}${cardBgCss}` : minifiedDualCss;
+    const themeInitScript = createThemeInitScript(pageTheme);
+
+    const outputHtml = templateProfile
+      .replace(/{{initialTheme}}/g, initialTheme)
+      .replace(/{{pageTitle}}/g, pageTitle)
+      .replace(/{{pageDescription}}/g, ogDescription)
+      .replace(/{{canonicalUrl}}/g, escapeHtml(canonicalUrl))
+      .replace(/{{siteTitle}}/g, siteTitle)
+      .replace(/{{ogType}}/g, ogType)
+      .replace(/{{ogTitle}}/g, ogTitle)
+      .replace(/{{ogDescription}}/g, ogDescription)
+      .replace(/{{ogImage}}/g, escapeHtml(ogImageUrl))
+      .replace(/{{relativeRoot}}/g, relativeRoot)
+      .replace(/{{preloadTags}}/g, preloadTags)
+      .replace(/{{themeInitScript}}/g, themeInitScript)
+      .replace(/{{inlineCss}}/g, pageInlineCss)
+      .replace(/{{inlineJs}}/g, inlineMainJs)
+      .replace(/{{analyticsTag}}/g, analyticsTag)
+      .replace(/{{profileId}}/g, escapeHtml(pageKey))
+      .replace(/{{clickAnywhereAttr}}/g, clickAnywhereAttr)
+      .replace(/{{profileImageSrc}}/g, escapeHtml(profileImageSrc))
+      .replace(/{{name}}/g, name)
+      .replace(/{{bioHtml}}/g, bioHtml)
+      .replace(/{{linksHtml}}/g, linksHtml)
+      .replace(/{{newsViewHtml}}/g, newsViewHtml)
+      .replace(/{{autoRedirectTag}}/g, '');
 
     fs.writeFileSync(path.join(pageDir, 'index.html'), outputHtml, 'utf-8');
-    console.log(`  ✓ 生成完了: /${pageKey}/index.html [theme: ${pageTheme}] (リンク数: ${links.length})`);
+    const sizeKb = (Buffer.byteLength(outputHtml, 'utf-8') / 1024).toFixed(1);
+    console.log(`  ✓ 生成完了: /${pageKey}/index.html [theme: ${pageTheme}] (${sizeKb} KB, CSS/JSインライン済)`);
+
+    publishedPages.push({
+      key: pageKey,
+      theme: pageTheme,
+      url: siteUrl ? `${siteUrl}/${pageKey}/` : `/${pageKey}/`,
+    });
   }
 
   // 7. トップページ (dist/index.html) の生成
   const rootMode = (config.site && config.site.rootMode) || 'portal';
   const defaultProfile = (config.site && config.site.defaultProfile) || profileKeys[0];
+
+  if (rootMode === 'redirect' && !profileKeys.includes(defaultProfile)) {
+    warnings.push(`[ルート設定] site.defaultProfile "${defaultProfile}" が pages 内に存在しません。`);
+  }
 
   let redirectMetaTag = '';
   let profilesListHtml = '';
@@ -509,7 +602,7 @@ function build() {
 
       profilesListHtml += `
       <a href="./${key}/" class="portal-item-link">
-        <img src="${escapeHtml(pImg)}" alt="${pName}" class="portal-item-avatar">
+        <img src="${escapeHtml(pImg)}" alt="${pName}" class="portal-item-avatar" decoding="async">
         <div class="portal-item-info">
           <span class="portal-item-name">${pName}</span>
           <span class="portal-item-desc">${pBio}</span>
@@ -521,17 +614,19 @@ function build() {
   }
 
   const defaultOg = (config.site && config.site.defaultOgImage) || 'images/og/default.png';
-  const defaultOgFull = defaultOg.startsWith('http') || !siteUrl ? defaultOg : `${siteUrl}/${defaultOg.replace(/^\/+/, '')}`;
+  const defaultOgFull = isExternalUrl(defaultOg) || !siteUrl ? defaultOg : `${siteUrl}/${defaultOg.replace(/^\/+/, '')}`;
   const portalClickAnywhereUrl = isGlobalClickAnywhereEnabled ? sanitizeUrl(defaultClickAnywhereUrl) : '';
   const portalClickAnywhereAttr = portalClickAnywhereUrl && portalClickAnywhereUrl !== '#'
     ? `data-click-anywhere-url="${escapeHtml(portalClickAnywhereUrl)}"`
     : '';
 
-  let portalHtml = templateIndex
+  const portalHtml = templateIndex
     .replace(/{{siteTitle}}/g, siteTitle)
     .replace(/{{siteDescription}}/g, siteDescription)
     .replace(/{{canonicalUrl}}/g, siteUrl ? `${siteUrl}/` : './')
     .replace(/{{ogImage}}/g, escapeHtml(defaultOgFull))
+    .replace(/{{inlineCss}}/g, minifiedCardCss)
+    .replace(/{{inlineJs}}/g, inlineMainJs)
     .replace(/{{analyticsTag}}/g, analyticsTag)
     .replace(/{{redirectMetaTag}}/g, redirectMetaTag)
     .replace(/{{clickAnywhereAttr}}/g, portalClickAnywhereAttr)
@@ -545,6 +640,30 @@ function build() {
   if (template404) {
     fs.writeFileSync(path.join(DIST_DIR, '404.html'), template404, 'utf-8');
     console.log('  ✓ 生成完了: /404.html (Not Foundページ)');
+  }
+
+  // 9. 自動チェック結果の出力
+  console.log('----------------------------------------------------');
+  if (warnings.length === 0) {
+    console.log('✅ 自動チェック完了: 画像リンク切れ・設定ミスは見つかりませんでした');
+  } else {
+    console.log(`⚠️ 自動チェックで ${warnings.length} 件の警告が見つかりました:`);
+    warnings.forEach((w) => console.warn(`   - ${w}`));
+  }
+
+  // 10. 公開URL一覧の出力（SNS投稿コピペ用）
+  console.log('----------------------------------------------------');
+  console.log('🔗 公開URL一覧（SNS投稿コピペ用）:');
+  publishedPages.forEach((p) => {
+    console.log(`   [${p.theme.padEnd(6)}] ${p.url}`);
+  });
+  console.log('');
+  console.log('💡 デザイン切替・A/Bテスト用URLパラメータ（どのページでも利用可）:');
+  if (publishedPages.length > 0) {
+    const sampleUrl = publishedPages[0].url;
+    console.log(`   - ネットニュース風 : ${sampleUrl}?t=news`);
+    console.log(`   - 従来カード風     : ${sampleUrl}?t=card`);
+    console.log(`   - ランダムA/Bテスト: ${sampleUrl}?t=random`);
   }
 
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);

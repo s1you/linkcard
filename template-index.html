@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-active-theme="card">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -21,14 +21,14 @@
   <meta name="twitter:description" content="{{siteDescription}}">
   <meta name="twitter:image" content="{{ogImage}}">
 
-  <!-- Stylesheet -->
-  <link rel="stylesheet" href="./assets/css/style.css">
+  <!-- Inline Stylesheet -->
+  <style>{{inlineCss}}</style>
 
   <!-- Analytics -->
   {{analyticsTag}}
   {{redirectMetaTag}}
 </head>
-<body data-profile-id="portal" {{clickAnywhereAttr}}>
+<body class="theme-portal" data-profile-id="portal" {{clickAnywhereAttr}}>
 
   <div class="site-container">
     <header class="portal-header">
@@ -45,7 +45,7 @@
     </footer>
   </div>
 
-  <script src="./assets/js/main.js" defer></script>
+  <script>{{inlineJs}}</script>
   {{autoRedirectTag}}
 </body>
 </html>

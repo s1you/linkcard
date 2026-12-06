@@ -3,12 +3,16 @@
  * 
  * 主な機能:
  * 1. 全画面クリック遷移 (body[data-click-anywhere-url] が指定されている場合)
- * 2. リンククリックイベントの計測 (GoatCounter等と連携)
+ * 2. リンククリックイベントの計測 (GoatCounter等と連携、表示中テーマも記録)
  * 3. 画像読み込みエラー時の自動フォールバック処理
  */
 
 (function () {
   'use strict';
+
+  function getActiveTheme() {
+    return document.documentElement.getAttribute('data-active-theme') || 'card';
+  }
 
   function init() {
     initClickAnywhere();
@@ -79,15 +83,17 @@
   }
 
   /**
-   * クリックイベントの送信処理
+   * クリックイベントの送信処理（A/Bテスト用に表示中のテーマ名も含めて記録）
    */
   function trackClickEvent(profileId, linkTitle, linkUrl, linkOrder) {
+    var activeTheme = getActiveTheme();
+
     // 1. GoatCounter 連携
     if (window.goatcounter && typeof window.goatcounter.count === 'function') {
-      var eventPath = 'click/' + profileId + '/' + slugify(linkTitle);
+      var eventPath = 'click/' + profileId + '/' + activeTheme + '/' + slugify(linkTitle);
       window.goatcounter.count({
         path: eventPath,
-        title: 'Click: ' + linkTitle + ' (' + profileId + ')',
+        title: 'Click [' + activeTheme + ']: ' + linkTitle + ' (' + profileId + ')',
         event: true
       });
     }
@@ -98,6 +104,7 @@
         event_category: 'Linkbio',
         event_label: linkTitle,
         profile_id: profileId,
+        theme: activeTheme,
         destination_url: linkUrl,
         link_order: linkOrder
       });
@@ -107,6 +114,7 @@
     if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
       console.log('[Linkbio Analytics] Click tracked:', {
         profileId: profileId,
+        theme: activeTheme,
         title: linkTitle,
         url: linkUrl,
         order: linkOrder

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-active-theme="{{initialTheme}}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -9,7 +9,7 @@
 
   <!-- Open Graph / Facebook / Discord / LINE -->
   <meta property="og:site_name" content="{{siteTitle}}">
-  <meta property="og:type" content="profile">
+  <meta property="og:type" content="{{ogType}}">
   <meta property="og:title" content="{{ogTitle}}">
   <meta property="og:description" content="{{ogDescription}}">
   <meta property="og:url" content="{{canonicalUrl}}">
@@ -22,36 +22,51 @@
   <meta name="twitter:description" content="{{ogDescription}}">
   <meta name="twitter:image" content="{{ogImage}}">
 
-  <!-- Stylesheet -->
-  <link rel="stylesheet" href="{{relativeRoot}}assets/css/style.css">
+  <!-- Image Preload (ファーストビュー超高速化) -->
+  {{preloadTags}}
+
+  <!-- 描画前テーマ決定スクリプト (URLパラメータ ?t=news / ?t=card / ?t=random & A/Bテスト対応) -->
+  {{themeInitScript}}
+
+  <!-- Inline Stylesheet (外部CSSリクエスト削減による超高速表示) -->
+  <style>{{inlineCss}}</style>
 
   <!-- Analytics -->
   {{analyticsTag}}
 </head>
-<body data-profile-id="{{profileId}}" {{clickAnywhereAttr}} {{bodyStyleAttribute}}>
+<body data-profile-id="{{profileId}}" {{clickAnywhereAttr}}>
 
-  <div class="site-container">
-    <header class="profile-header">
-      <div class="profile-avatar-wrapper">
-        <img src="{{profileImageSrc}}" alt="{{name}}" class="profile-avatar" width="96" height="96" onerror="this.src='{{relativeRoot}}images/profile/siyou.svg'">
-      </div>
-      <h1 class="profile-name">{{name}}</h1>
-      {{bioHtml}}
-    </header>
+  <!-- 従来デザイン (theme: card) -->
+  <div class="theme-view theme-view-card">
+    <div class="site-container">
+      <header class="profile-header">
+        <div class="profile-avatar-wrapper">
+          <img src="{{profileImageSrc}}" alt="{{name}}" class="profile-avatar" width="96" height="96" fetchpriority="high" decoding="async" onerror="this.src='{{relativeRoot}}images/profile/default.png'">
+        </div>
+        <h1 class="profile-name">{{name}}</h1>
+        {{bioHtml}}
+      </header>
 
-    <main class="links-container">
-      {{linksHtml}}
-    </main>
+      <main class="links-container">
+        {{linksHtml}}
+      </main>
 
-    <footer class="site-footer">
-      <div class="footer-nav">
-        <a href="{{relativeRoot}}" class="footer-link">すべてのプロフィール</a>
-      </div>
-      <p class="footer-copy">&copy; {{name}} - Powered by Linkbio</p>
-    </footer>
+      <footer class="site-footer">
+        <div class="footer-nav">
+          <a href="{{relativeRoot}}" class="footer-link">すべてのプロフィール</a>
+        </div>
+        <p class="footer-copy">&copy; {{name}} - Powered by Linkbio</p>
+      </footer>
+    </div>
   </div>
 
-  <script src="{{relativeRoot}}assets/js/main.js" defer></script>
+  <!-- ネットニュース風デザイン (theme: news) -->
+  <div class="theme-view theme-view-news">
+    {{newsViewHtml}}
+  </div>
+
+  <!-- Inline Script (外部JSリクエスト削減による超高速表示) -->
+  <script>{{inlineJs}}</script>
   {{autoRedirectTag}}
 </body>
 </html>
