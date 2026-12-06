@@ -28,6 +28,9 @@
 
   /**
    * 画面のどこをクリックしても指定URLへ遷移させる処理
+   * - 最前面のネイティブ <a> オーバーレイ (.click-anywhere-overlay) のクリック時は
+   *   計測のみ送信してブラウザ標準の遷移（ユニバーサルリンク等含む）に任せる
+   * - 万が一オーバーレイ以外が押された場合もフォールバックで確実に遷移
    */
   function initClickAnywhere() {
     if (!document.body) return;
@@ -38,9 +41,21 @@
     var profileId = document.body.getAttribute('data-profile-id') || 'unknown';
     var isNavigating = false;
 
+    var overlay = document.querySelector('.click-anywhere-overlay');
+    if (overlay) {
+      overlay.addEventListener('click', function (e) {
+        if (typeof e.button === 'number' && e.button !== 0) return;
+        trackClickEvent(profileId, 'click-anywhere', targetUrl, 0);
+      });
+    }
+
     document.addEventListener(
       'click',
       function (e) {
+        // オーバーレイのネイティブ <a> 遷移は邪魔せずブラウザに任せる
+        if (e.target && e.target.closest && e.target.closest('.click-anywhere-overlay')) {
+          return;
+        }
         // 右クリック・中クリック等は除外
         if (typeof e.button === 'number' && e.button !== 0) return;
         if (isNavigating) {

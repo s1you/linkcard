@@ -313,10 +313,13 @@ function build() {
     const bioText = page.bio ? escapeHtml(page.bio) : '';
     const bioHtml = bioText ? `<p class="profile-bio">${bioText}</p>` : '';
 
-    // 全画面クリック遷移属性
+    // 全画面クリック遷移属性＆ネイティブ <a> オーバーレイ
     const clickAnywhereUrl = resolveClickAnywhereUrl(page);
     const clickAnywhereAttr = clickAnywhereUrl
       ? `data-click-anywhere-url="${escapeHtml(clickAnywhereUrl)}"`
+      : '';
+    const clickAnywhereOverlayHtml = clickAnywhereUrl
+      ? `<a href="${escapeHtml(clickAnywhereUrl)}" class="click-anywhere-overlay" aria-label="詳細ページへ移動"></a>`
       : '';
 
     // プロフィール画像の解決
@@ -553,6 +556,7 @@ function build() {
       .replace(/{{analyticsTag}}/g, analyticsTag)
       .replace(/{{profileId}}/g, escapeHtml(pageKey))
       .replace(/{{clickAnywhereAttr}}/g, clickAnywhereAttr)
+      .replace(/{{clickAnywhereOverlayHtml}}/g, clickAnywhereOverlayHtml)
       .replace(/{{profileImageSrc}}/g, escapeHtml(profileImageSrc))
       .replace(/{{name}}/g, name)
       .replace(/{{bioHtml}}/g, bioHtml)
@@ -620,6 +624,9 @@ function build() {
   const portalClickAnywhereAttr = portalClickAnywhereUrl && portalClickAnywhereUrl !== '#'
     ? `data-click-anywhere-url="${escapeHtml(portalClickAnywhereUrl)}"`
     : '';
+  const portalClickAnywhereOverlayHtml = portalClickAnywhereUrl && portalClickAnywhereUrl !== '#'
+    ? `<a href="${escapeHtml(portalClickAnywhereUrl)}" class="click-anywhere-overlay" aria-label="詳細ページへ移動"></a>`
+    : '';
 
   const portalHtml = templateIndex
     .replace(/{{siteTitle}}/g, siteTitle)
@@ -631,6 +638,7 @@ function build() {
     .replace(/{{analyticsTag}}/g, analyticsTag)
     .replace(/{{redirectMetaTag}}/g, redirectMetaTag)
     .replace(/{{clickAnywhereAttr}}/g, portalClickAnywhereAttr)
+    .replace(/{{clickAnywhereOverlayHtml}}/g, portalClickAnywhereOverlayHtml)
     .replace(/{{profilesListHtml}}/g, profilesListHtml)
     .replace(/{{autoRedirectTag}}/g, '');
 
