@@ -15,7 +15,7 @@
 
 // URLはここにまとめて指定し、下の設定から参照します。
 const urls = {
-  site: "https://s1you.github.io/linkcard",
+  site: "https://daily-top-news.github.io/news/",
   tkl: "https://lite.tiktok.com/t/ZS9Ucy8BjKWUa-r29xv/",
 };
 
@@ -247,36 +247,6 @@ const config = {
     },
 
     // ----------------------------------------------------------------
-    // minado プロフィール (minado)
-    // ----------------------------------------------------------------
-    minado: {
-      name: "みなど地理系の本名はこちらから",
-      bio: "",
-      profileImage: "images/profile/default.png",
-
-      background: {
-        type: "color",
-        value: "#0c0f17",
-      },
-
-      og: {
-        title: "みなど地理系の本名はこちらから🔞",
-        description: "",
-        image: "images/og/default.png",
-      },
-
-      links: [
-        {
-          title: "🔞🔞🔞",
-          url: urls.tkl,
-          image: "images/links/default.png",
-          description: "",
-        },
-      ],
-    },
-
-
-    // ----------------------------------------------------------------
     // rougai_jk プロフィール (rougai_jk)
     // ----------------------------------------------------------------
     rougai_jk: {
@@ -301,44 +271,6 @@ const config = {
           url: urls.tkl,
           image: "images/links/default.png",
           description: "",
-        },
-      ],
-    },
-
-    // ----------------------------------------------------------------
-    // ネットニュース風デザインのサンプルページ (news_sample)
-    // ※ 他のページでも theme: "news" を追加するだけでこのデザインになります
-    // ----------------------------------------------------------------
-    news_sample: {
-      theme: "news",
-      name: "【速報】SNSで拡散され大炎上中の件、ついに真相と関連映像が明らかに",
-      bio: "",
-      profileImage: "images/profile/default.png",
-
-      // ネットニュース風デザイン用の詳細設定（すべて省略可・省略時は自動表示）
-      news: {
-        mediaName: "トレンド速報ニュース",
-        sourceName: "トレンド速報 編集部",
-        category: "SNSトレンド",
-        publishedAt: "2026/12/05 22:30 配信",
-        commentCount: "1,482",
-        heroCaption: "SNS上で大きな話題となっている関連シーン（タップで続きへ）",
-        ctaLabel: "続きを読む",
-        tags: ["速報", "SNSトレンド", "話題", "真相"],
-      },
-
-      og: {
-        title: "【速報】SNSで拡散中の件、ついに真相が明らかに",
-        description: "現在トレンド入りしている注目の話題・詳細はこちらから確認できます。",
-        image: "images/og/default.png",
-      },
-
-      links: [
-        {
-          title: "記事の続き・詳細映像はこちらから",
-          url: urls.tkl,
-          image: "images/links/default.png",
-          description: "タップして詳細ページへ移動",
         },
       ],
     },
